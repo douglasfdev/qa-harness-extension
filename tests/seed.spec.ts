@@ -279,13 +279,11 @@ describe('QA Harness Extension - Seed Tests', () => {
   });
 
   describe('Type Definitions', () => {
-    it('should import shared types without errors', async () => {
+    it('should import shared types module without errors', async () => {
       const types = await import('../shared/types');
       expect(types).toBeDefined();
-      expect(typeof types.RecordedAction).toBe('object'); // Interface, but module exists
-      expect(typeof types.SelectorBundle).toBe('object');
-      expect(typeof types.Session).toBe('object');
-      expect(typeof types.Job).toBe('object');
+      // Types are interfaces - they don't exist at runtime as objects
+      expect(typeof types).toBe('object');
     });
 
     it('should create valid SelectorBundle mock', () => {
@@ -316,7 +314,7 @@ describe('QA Harness Extension - Seed Tests', () => {
       expect(job.type).toBe('heal');
       expect(job.retryCount).toBe(1);
       expect(job.maxRetries).toBe(3);
-      expect(job.pipelineStep).toBe(3);
+      expect(job.pipelineStep).toBe(2); // Generator step
     });
   });
 
