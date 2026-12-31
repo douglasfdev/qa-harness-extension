@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="popup-container" role="application" aria-label="QA Harness Recorder">
+  <div class="popup-container" aria-label="QA Harness Recorder">
     <!-- Header -->
     <header class="popup-header">
       <div class="logo" aria-hidden="true">
@@ -17,8 +17,8 @@
         </svg>
       </div>
       <h1 class="popup-title">QA Harness</h1>
-      <div class="status-badge" id="statusBadge" aria-live="polite">
-        <span class="status-dot" id="statusDot"></span>
+      <div class="status-badge" id="statusBadge" role="status" aria-live="polite">
+        <span class="status-dot" id="statusDot" aria-hidden="true"></span>
         <span class="status-text" id="statusText">Idle</span>
       </div>
     </header>
@@ -28,7 +28,7 @@
       <!-- Recording Controls -->
       <section class="recording-section" aria-labelledby="recording-heading">
         <h2 id="recording-heading" class="section-title">Recording</h2>
-        
+
         <div class="recording-controls" id="recordingControls">
           <!-- Idle State -->
           <div class="control-group idle-state" id="idleState">
@@ -43,7 +43,7 @@
 
           <!-- Recording State -->
           <div class="control-group recording-state hidden" id="recordingState">
-            <div class="recording-indicator" aria-live="polite">
+            <div class="recording-indicator" aria-live="polite" aria-atomic="true">
               <span class="recording-dot" aria-hidden="true"></span>
               <span class="recording-label">Recording</span>
               <span class="action-count" id="actionCount">0 actions</span>
@@ -67,7 +67,7 @@
 
           <!-- Paused State -->
           <div class="control-group paused-state hidden" id="pausedState">
-            <div class="paused-indicator" aria-live="polite">
+            <div class="paused-indicator" aria-live="polite" aria-atomic="true">
               <span class="paused-icon" aria-hidden="true">⏸</span>
               <span class="paused-label">Paused</span>
               <span class="action-count" id="pausedActionCount">0 actions</span>
@@ -101,7 +101,7 @@
             </svg>
           </button>
         </div>
-        
+
         <div class="sessions-toolbar">
           <input type="search" class="search-input" id="searchInput" placeholder="Search sessions..." aria-label="Search sessions">
           <select class="filter-select" id="filterSelect" aria-label="Filter by status">
@@ -112,7 +112,7 @@
           </select>
         </div>
 
-        <div class="sessions-list" id="sessionsList" role="listbox" aria-label="Recorded sessions">
+        <div class="sessions-list" id="sessionsList" role="list" aria-label="Recorded sessions">
           <div class="empty-state" id="emptyState">
             <svg class="empty-icon" aria-hidden="true" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
@@ -138,8 +138,8 @@
         </div>
       </section>
 
-      <!-- Upload/Export Status -->
-      <section class="status-section hidden" id="statusSection" aria-labelledby="status-section-heading">
+      <!-- Upload/Export Status (Activity) -->
+      <section class="status-section hidden" id="statusSection" aria-labelledby="status-section-heading" aria-live="polite">
         <h2 id="status-section-heading" class="section-title">Activity</h2>
         <div class="status-list" id="statusList" role="log" aria-live="polite"></div>
       </section>
@@ -148,24 +148,63 @@
     <!-- Footer -->
     <footer class="popup-footer">
       <div class="footer-links">
-        <a href="#" class="footer-link" id="settingsLink" aria-label="Settings">
+        <button type="button" class="footer-link" id="settingsLink" aria-label="Settings">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
           Settings
-        </a>
-        <a href="#" class="footer-link" id="helpLink" aria-label="Help & Documentation">
+        </button>
+        <button type="button" class="footer-link" id="helpLink" aria-label="Help & Documentation">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="10"/>
             <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
             <line x1="12" y1="17" x2="12.01" y2="17"/>
           </svg>
           Help
-        </a>
+        </button>
       </div>
       <div class="version-info" id="versionInfo">v1.0.0</div>
     </footer>
+  </div>
+
+  <!-- Settings Modal (dialog) -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="presentation" aria-hidden="true">
+    <div class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-describedby="settingsDescription">
+      <div class="dialog-header">
+        <h2 id="settingsTitle" class="section-title">Settings</h2>
+        <button type="button" class="btn btn-ghost btn-small" id="closeSettingsBtn" aria-label="Close settings">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <p id="settingsDescription" class="dialog-description">
+        Choose where the extension uploads sessions for pipeline processing.
+      </p>
+      <form id="settingsForm" novalidate>
+        <div class="form-field">
+          <label for="workerUrlInput" class="form-label">Worker URL</label>
+          <input type="url" id="workerUrlInput" name="workerUrl" class="text-input"
+                 placeholder="https://qa-harness-orchestrator.your-account.workers.dev/api"
+                 autocomplete="url" spellcheck="false"
+                 aria-describedby="workerUrlHelp workerUrlError">
+          <p class="form-help" id="workerUrlHelp">Must start with https:// and usually ends with /api.</p>
+          <p class="form-error hidden" id="workerUrlError" role="alert"></p>
+        </div>
+        <div class="form-field">
+          <label class="checkbox-field" for="autoUploadToggle">
+            <input type="checkbox" id="autoUploadToggle" name="autoUpload">
+            <span>Auto-upload completed sessions</span>
+          </label>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-secondary btn-small" id="cancelSettingsBtn">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-small" id="saveSettingsBtn">Save Settings</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <script type="module" src="popup.js"></script>

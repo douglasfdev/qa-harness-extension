@@ -9,52 +9,58 @@
 
 :root {
   /* Colors */
-  --color-primary: #4285f4;
+  --color-primary: #4285f4;          /* brand blue — decorative only */
+  --color-primary-strong: #1a73e8;   /* text / button background (AA with white) */
   --color-primary-hover: #3367d6;
   --color-primary-active: #2a56c6;
   --color-primary-light: #e8f0fe;
-  
-  --color-danger: #ea4335;
-  --color-danger-hover: #d93025;
+  --color-primary-text: #174ea6;     /* text on primary-light */
+
+  --color-danger: #ea4335;           /* decorative */
+  --color-danger-text: #c5221f;      /* text / status (AA on danger-light) */
+  --color-danger-hover: #b3261e;     /* button hover bg */
   --color-danger-light: #fce8e6;
-  
-  --color-success: #34a853;
+
+  --color-success: #34a853;          /* decorative */
+  --color-success-text: #137333;     /* text on success-light */
   --color-success-hover: #2d9247;
   --color-success-light: #e6f4ea;
-  
-  --color-warning: #fbbc04;
+
+  --color-warning: #fbbc04;          /* decorative */
+  --color-warning-text: #8d5b00;     /* text on warning-light */
   --color-warning-hover: #f9ab00;
   --color-warning-light: #fef7e0;
-  
+
   --color-text-primary: #202124;
-  --color-text-secondary: #5f6368;
-  --color-text-tertiary: #80868b;
+  --color-text-secondary: #4d5156;   /* darker than before for AA on light */
+  --color-text-tertiary: #5f6368;    /* darker: AA on white/bg-secondary/bg-tertiary */
   --color-text-inverse: #ffffff;
-  --color-text-link: #4285f4;
-  
+
   --color-bg-primary: #ffffff;
   --color-bg-secondary: #f8f9fa;
   --color-bg-tertiary: #f1f3f4;
   --color-bg-hover: #e8eaed;
   --color-bg-active: #dadce0;
-  
+
   --color-border-light: #dadce0;
   --color-border-medium: #bdbfc1;
-  --color-border-focus: #4285f4;
-  --color-border-error: #ea4335;
-  
+  --color-border-focus: #1a73e8;
+  --color-border-error: #c5221f;
+
   --color-shadow-sm: rgba(0, 0, 0, 0.08);
   --color-shadow-md: rgba(0, 0, 0, 0.12);
   --color-shadow-lg: rgba(0, 0, 0, 0.16);
-  
-  /* Status Colors */
+
   --color-status-idle: #5f6368;
   --color-status-recording: #ea4335;
   --color-status-paused: #fbbc04;
   --color-status-uploading: #4285f4;
   --color-status-exporting: #34a853;
   --color-status-offline: #fbbc04;
-  
+
+  /* Focus ring */
+  --color-focus-ring: #1a73e8;
+
   /* Spacing */
   --space-1: 4px;
   --space-2: 8px;
@@ -63,7 +69,7 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
-  
+
   /* Typography */
   --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   --font-size-xs: 11px;
@@ -73,32 +79,32 @@
   --font-size-lg: 15px;
   --font-size-xl: 16px;
   --font-size-2xl: 18px;
-  
+
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
-  
+
   --line-height-tight: 1.3;
   --line-height-normal: 1.5;
   --line-height-relaxed: 1.6;
-  
+
   /* Border Radius */
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-full: 9999px;
-  
+
   /* Transitions */
   --transition-fast: 100ms ease;
   --transition-normal: 200ms ease;
   --transition-slow: 300ms ease;
-  
+
   /* Z-index */
   --z-dropdown: 100;
   --z-modal: 200;
   --z-tooltip: 300;
-  
+
   /* Popup Dimensions */
   --popup-width: 380px;
   --popup-max-height: 600px;
@@ -108,23 +114,29 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --color-text-primary: #e8eaed;
-    --color-text-secondary: #9aa0a6;
-    --color-text-tertiary: #80868b;
-    --color-text-inverse: #202124;
-    
+    --color-text-secondary: #bdc1c6;
+    --color-text-tertiary: #9aa0a6;
+    --color-text-inverse: #ffffff;
+
     --color-bg-primary: #202124;
     --color-bg-secondary: #292a2d;
     --color-bg-tertiary: #3c4043;
     --color-bg-hover: #3c4043;
     --color-bg-active: #5f6368;
-    
+
     --color-border-light: #3c4043;
     --color-border-medium: #5f6368;
-    
+    --color-border-focus: #8ab4f8;
+    --color-border-error: #f28b82;
+
     --color-primary-light: #2a3d5e;
     --color-danger-light: #4a2524;
     --color-success-light: #253b2e;
     --color-warning-light: #3d361a;
+
+    --color-focus-ring: #8ab4f8;
+
+    --color-text-inverse: #ffffff; /* keep buttons white-text in dark mode too */
   }
 }
 
@@ -153,6 +165,11 @@ body {
   min-width: var(--popup-width);
   max-height: var(--popup-max-height);
   overflow: hidden;
+}
+
+/* Generic hidden utility */
+.hidden {
+  display: none !important;
 }
 
 /* ============================================================================
@@ -268,15 +285,20 @@ body {
   gap: var(--space-3);
 }
 
+/* Footer links rendered as buttons for accessibility */
 .footer-link {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  font-family: inherit;
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
+  background: transparent;
+  border: none;
   text-decoration: none;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
+  cursor: pointer;
   transition: all var(--transition-fast);
 }
 
@@ -285,9 +307,9 @@ body {
   background: var(--color-bg-hover);
 }
 
-.footer-link:focus {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--color-border-focus);
+.footer-link:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 
 .version-info {
@@ -338,14 +360,20 @@ body {
   white-space: nowrap;
 }
 
-.btn:focus {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--color-bg-primary), 0 0 0 4px var(--color-border-focus);
-}
-
 .btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Focus styles — rely on :focus-visible for keyboard ring.
+   :focus:not(:focus-visible) removes mouse outline. */
+.btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 
 .btn-icon {
@@ -355,7 +383,7 @@ body {
 }
 
 .btn-primary {
-  background: var(--color-primary);
+  background: var(--color-primary-strong);
   color: var(--color-text-inverse);
 }
 
@@ -380,12 +408,12 @@ body {
 
 .btn-danger {
   background: var(--color-danger-light);
-  color: var(--color-danger);
+  color: var(--color-danger-text);
   border: 1px solid transparent;
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: var(--color-danger);
+  background: var(--color-danger-hover);
   color: var(--color-text-inverse);
 }
 
@@ -471,7 +499,7 @@ body {
 
 .recording-label {
   font-weight: var(--font-weight-semibold);
-  color: var(--color-danger);
+  color: var(--color-danger-text);
   text-transform: uppercase;
   font-size: var(--font-size-sm);
   letter-spacing: 0.5px;
@@ -512,7 +540,7 @@ body {
 
 .paused-label {
   font-weight: var(--font-weight-semibold);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
   text-transform: uppercase;
   font-size: var(--font-size-sm);
   letter-spacing: 0.5px;
@@ -544,10 +572,14 @@ body {
   color: var(--color-text-tertiary);
 }
 
-.search-input:focus {
+.search-input:focus:not(:focus-visible) {
   outline: none;
+}
+
+.search-input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
   border-color: var(--color-border-focus);
-  box-shadow: 0 0 0 2px var(--color-primary-light);
 }
 
 .filter-select {
@@ -562,10 +594,14 @@ body {
   min-width: 120px;
 }
 
-.filter-select:focus {
+.filter-select:focus:not(:focus-visible) {
   outline: none;
+}
+
+.filter-select:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
   border-color: var(--color-border-focus);
-  box-shadow: 0 0 0 2px var(--color-primary-light);
 }
 
 .sessions-list {
@@ -594,10 +630,14 @@ body {
   box-shadow: 0 2px 8px var(--color-shadow-sm);
 }
 
-.session-item:focus {
+.session-item:focus:not(:focus-visible) {
   outline: none;
+}
+
+.session-item:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
   border-color: var(--color-border-focus);
-  box-shadow: 0 0 0 2px var(--color-primary-light);
 }
 
 .session-item.selected {
@@ -657,12 +697,12 @@ body {
 
 .session-status.completed {
   background: var(--color-success-light);
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 
 .session-status.exported {
   background: var(--color-primary-light);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .session-status.archived {
@@ -672,12 +712,12 @@ body {
 
 .session-status.recording {
   background: var(--color-danger-light);
-  color: var(--color-danger);
+  color: var(--color-danger-text);
 }
 
 .session-status.paused {
   background: var(--color-warning-light);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 .session-meta {
@@ -747,9 +787,9 @@ body {
   color: var(--color-text-primary);
 }
 
-.session-action-btn:focus {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--color-border-focus);
+.session-action-btn:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 
 .session-action-btn.export-btn:hover {
@@ -895,6 +935,137 @@ body {
 }
 
 /* ============================================================================
+   Settings Dialog (modal)
+   ============================================================================ */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-modal);
+  padding: var(--space-3);
+}
+
+.modal-backdrop.hidden {
+  display: none;
+}
+
+.settings-dialog {
+  width: 100%;
+  max-width: 360px;
+  background: var(--color-bg-primary);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 32px var(--color-shadow-lg);
+  overflow: hidden;
+  animation: modalIn var(--transition-normal);
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: scale(0.95) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.dialog-header .section-title {
+  margin: 0;
+}
+
+.dialog-description {
+  padding: 0 var(--space-4) var(--space-3);
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-relaxed);
+}
+
+#settingsForm {
+  padding: var(--space-3) var(--space-4);
+}
+
+.form-field {
+  margin-bottom: var(--space-4);
+}
+
+.form-label {
+  display: block;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+  margin-bottom: var(--space-1);
+}
+
+.text-input {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.text-input:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.text-input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  border-color: var(--color-border-focus);
+}
+
+.form-help {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.form-error {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-danger-text);
+  min-height: 1.2em;
+}
+
+.form-error.hidden {
+  display: none;
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.checkbox-field input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+/* ============================================================================
    Scrollbar Styles
    ============================================================================ */
 
@@ -935,8 +1106,8 @@ body {
 }
 
 :focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--color-bg-primary), 0 0 0 4px var(--color-border-focus);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 
 /* ============================================================================
@@ -963,12 +1134,16 @@ body {
     --color-border-medium: currentColor;
     --color-bg-secondary: var(--color-bg-primary);
     --color-bg-tertiary: var(--color-bg-primary);
+    --color-primary-light: var(--color-bg-primary);
+    --color-danger-light: var(--color-bg-primary);
+    --color-success-light: var(--color-bg-primary);
+    --color-warning-light: var(--color-bg-primary);
   }
-  
+
   .btn-secondary {
     border-width: 2px;
   }
-  
+
   .session-item {
     border-width: 2px;
   }

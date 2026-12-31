@@ -14,6 +14,7 @@ import { generateGherkin, generateSelectorComment as gherkinSelectorComment } fr
 import { generatePlaywright, generateSelectorComment as playwrightSelectorComment } from '../generators/playwright.js';
 import { generateCypress, generateSelectorComment as cypressSelectorComment } from '../generators/cypress.js';
 import { generateJiraReport, generateJiraPayload } from '../generators/jira-report.js';
+import { classifyError, formatFriendlyError, isErrorRetryable, ERROR_KINDS } from './error-messages.js';
 
 // ============================================================================
 // CONSTANTS & CONFIGURATION
@@ -58,6 +59,9 @@ const SESSION_STATUSES = {
 const DEFAULT_PAGE_SIZE = 10;
 const MAX_RETRY_ATTEMPTS = 3;
 const RETRY_BASE_DELAY_MS = 1000;
+
+// Dedupe repeated identical errors (e.g. polling failures) within 15s
+const ERROR_LOG_DEDUPE_MS = 15000;
 
 // ============================================================================
 // STATE CLASS
@@ -105,6 +109,8 @@ class PopupState {
     this.selectedSessions = new Set();
     /** @type {Object[]} */
     this.statusLog = [];
+    /** @type {Map<string, number>} */
+    this._recentErrorLog = new Map();
   }
 
   /**
@@ -183,7 +189,9 @@ class PopupController {
   constructor() {
     this.state = new PopupState();
     this.elements = {};
-    this.messagePort = null;
+    this._focusedBeforeModal = null;
+    this._focusTrapHandler = null;
+    this._keydownHandler = null;
     this.init();
   }
 
@@ -199,14 +207,36 @@ class PopupController {
       await this.loadHistory();
       this.render();
       this.startPeriodicUpdates();
+      this.bindErrorBoundary();
     } catch (error) {
       // Silently fail in tests if chrome APIs aren't available
       if (typeof window === 'undefined' || !globalThis?.chrome) {
         console.warn('[Popup] Init failed (non-production environment):', error.message);
       } else {
         console.error('[Popup] Init failed:', error);
+        this.logFriendlyError(error, { failure: 'Initialization failed' });
       }
     }
+  }
+
+  /**
+   * Global error boundary: catch unhandled promise rejections and errors
+   */
+  bindErrorBoundary() {
+    if (typeof window === 'undefined') return;
+    
+    window.addEventListener('unhandledrejection', (event) => {
+      // Don't prevent default (let test runners still see it)
+      const err = event.reason instanceof Error ? event.reason : new Error(String(event.reason));
+      console.error('[Popup] Unhandled rejection:', err);
+      this.logFriendlyError(err, { failure: 'Unhandled error' });
+    });
+
+    window.addEventListener('error', (event) => {
+      const err = event.error instanceof Error ? event.error : new Error(event.message);
+      console.error('[Popup] Global error:', err);
+      this.logFriendlyError(err, { failure: 'Unexpected error' });
+    });
   }
 
   /**
@@ -223,6 +253,9 @@ class PopupController {
       'prevPageBtn', 'pageInfo', 'nextPageBtn',
       'statusSection', 'statusList',
       'settingsLink', 'helpLink', 'versionInfo',
+      // Settings modal elements
+      'settingsModal', 'closeSettingsBtn', 'cancelSettingsBtn',
+      'workerUrlInput', 'autoUploadToggle', 'workerUrlError', 'saveSettingsBtn', 'settingsForm',
     ];
     
     for (const id of ids) {
@@ -248,12 +281,45 @@ class PopupController {
     this.elements.prevPageBtn?.addEventListener('click', () => this.changePage(this.state.currentPage - 1));
     this.elements.nextPageBtn?.addEventListener('click', () => this.changePage(this.state.currentPage + 1));
 
-    // Footer links
+    // Footer links (now buttons)
     this.elements.settingsLink?.addEventListener('click', (e) => this.handleSettingsClick(e));
     this.elements.helpLink?.addEventListener('click', (e) => this.handleHelpClick(e));
 
+    // Settings modal
+    this.elements.closeSettingsBtn?.addEventListener('click', () => this.closeSettingsModal());
+    this.elements.cancelSettingsBtn?.addEventListener('click', () => this.closeSettingsModal());
+    this.elements.settingsForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.saveSettings();
+    });
+    this.elements.workerUrlInput?.addEventListener('input', () => this.clearWorkerUrlError());
+
     // Listen for session updates from background
-    chrome.runtime.onMessage.addListener((message) => this.handleBackgroundMessage(message));
+    if (globalThis?.chrome?.runtime?.onMessage) {
+      chrome.runtime.onMessage.addListener((message) => this.handleBackgroundMessage(message));
+    }
+
+    // Keyboard support for session items (Enter/Space to select)
+    this._keydownHandler = (e) => this.handleSessionKeydown(e);
+    document.addEventListener('keydown', this._keydownHandler);
+  }
+
+  /**
+   * Handle keydown on session list items for keyboard selection
+   * @param {KeyboardEvent} e
+   */
+  handleSessionKeydown(e) {
+    const item = e.target.closest('.session-item');
+    if (!item) return;
+    
+    // Don't intercept keys when focus is on nested buttons/inputs
+    if (e.target !== item) return;
+    
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const sessionId = item.dataset.sessionId;
+      if (sessionId) this.selectSession(sessionId);
+    }
   }
 
   /**
@@ -300,8 +366,8 @@ class PopupController {
    * @param {Object} message
    */
   handleBackgroundMessage(message) {
-    if (message.type === 'session-update') {
-      const { activeSession } = message.payload;
+    if (message?.type === 'session-update') {
+      const { activeSession } = message.payload || {};
       if (activeSession) {
         this.state.activeSession = activeSession;
         this.updateRecordingUI();
@@ -333,7 +399,12 @@ class PopupController {
       this.updateRecordingUI();
       this.updateStatusBadge();
     } catch (error) {
-      console.error('[Popup] Failed to load active session:', error);
+      // Log silently to console, but don't spam status log on periodic failures
+      console.warn('[Popup] Failed to load active session:', error.message);
+      // Only log to UI if this is the initial load (no active session yet) and not a polling retry
+      if (!this.state.activeSession && this.state.mode === 'idle') {
+        this.logFriendlyError(error, { failure: 'Could not load active session', dedupe: true });
+      }
     }
   }
 
@@ -350,6 +421,7 @@ class PopupController {
       this.renderSessionList();
     } catch (error) {
       console.error('[Popup] Failed to load history:', error);
+      this.logFriendlyError(error, { failure: 'Could not load session history' });
     }
   }
 
@@ -366,6 +438,7 @@ class PopupController {
       }
     } catch (error) {
       console.error('[Popup] Failed to load settings:', error);
+      this.logFriendlyError(error, { failure: 'Could not load settings' });
     }
   }
 
@@ -390,8 +463,7 @@ class PopupController {
     } catch (error) {
       this.state.mode = 'idle';
       this.updateRecordingUI();
-      this.addStatusLog({ type: 'error', message: `Failed to start recording: ${error.message}` });
-      console.error('[Popup] Start recording failed:', error);
+      this.logFriendlyError(error, { failure: 'Failed to start recording' });
     }
   }
 
@@ -406,8 +478,7 @@ class PopupController {
       this.updateStatusBadge();
       this.addStatusLog({ type: 'info', message: 'Recording paused' });
     } catch (error) {
-      this.addStatusLog({ type: 'error', message: `Failed to pause: ${error.message}` });
-      console.error('[Popup] Pause recording failed:', error);
+      this.logFriendlyError(error, { failure: 'Failed to pause recording' });
     }
   }
 
@@ -422,8 +493,7 @@ class PopupController {
       this.updateStatusBadge();
       this.addStatusLog({ type: 'info', message: 'Recording resumed' });
     } catch (error) {
-      this.addStatusLog({ type: 'error', message: `Failed to resume: ${error.message}` });
-      console.error('[Popup] Resume recording failed:', error);
+      this.logFriendlyError(error, { failure: 'Failed to resume recording' });
     }
   }
 
@@ -440,8 +510,7 @@ class PopupController {
       await this.loadHistory();
       this.addStatusLog({ type: 'success', message: 'Recording stopped', sessionId: session.id });
     } catch (error) {
-      this.addStatusLog({ type: 'error', message: `Failed to stop: ${error.message}` });
-      console.error('[Popup] Stop recording failed:', error);
+      this.logFriendlyError(error, { failure: 'Failed to stop recording' });
     }
   }
 
@@ -621,7 +690,7 @@ class PopupController {
       });
     });
 
-    // Session item click (for future expansion)
+    // Session item click (for selection)
     sessionsList.querySelectorAll('.session-item').forEach(item => {
       item.addEventListener('click', () => {
         const sessionId = item.dataset.sessionId;
@@ -657,9 +726,9 @@ class PopupController {
     return `
       <div class="session-item ${statusClass} ${isSelected ? 'selected' : ''}" 
            data-session-id="${session.id}" 
-           role="option" 
+           role="listitem"
            tabindex="0"
-           aria-selected="${isSelected}">
+           aria-current="${isSelected ? 'true' : 'false'}">
         <div class="session-icon" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
@@ -739,8 +808,7 @@ class PopupController {
       await this.loadHistory();
       this.addStatusLog({ type: 'success', message: 'Session deleted', sessionId });
     } catch (error) {
-      this.addStatusLog({ type: 'error', message: `Failed to delete: ${error.message}` });
-      console.error('[Popup] Delete session failed:', error);
+      this.logFriendlyError(error, { failure: 'Failed to delete session', sessionId });
     }
   }
 
@@ -783,7 +851,6 @@ class PopupController {
           mimeType = 'text/javascript';
           break;
         case EXPORT_FORMATS.JIRA:
-          // For Jira, we need a failure context - for now generate a template
           result = generateJiraReport({ 
             session, 
             failure: { 
@@ -808,7 +875,7 @@ class PopupController {
 
       // Handle JIRA format which returns markdown directly, not files array
       const fileContent = format === EXPORT_FORMATS.JIRA ? result.markdown : result.files[0].content;
-      this.downloadFile(fileContent, filename, mimeType);
+      this.downloadFile(fileContent, filename, mimeType, { sessionId });
       
       // Update session with export reference
       session.exports = session.exports || {};
@@ -839,8 +906,7 @@ class PopupController {
     } catch (error) {
       this.state.mode = 'idle';
       this.updateStatusBadge();
-      this.addStatusLog({ type: 'error', message: `Export failed: ${error.message}`, sessionId });
-      console.error('[Popup] Export failed:', error);
+      this.logFriendlyError(error, { failure: 'Export failed', sessionId });
     }
   }
 
@@ -897,32 +963,57 @@ class PopupController {
   }
 
   /**
-   * Download file using Chrome downloads API
+   * Download file using Chrome downloads API with fallback
    * @param {string} content
    * @param {string} filename
    * @param {string} mimeType
+   * @param {object} [options]
+   * @param {string} [options.sessionId]
    */
-  downloadFile(content, filename, mimeType) {
+  downloadFile(content, filename, mimeType, options = {}) {
+    const { sessionId } = options;
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     
-    chrome.downloads.download({
-      url,
-      filename: `qa-harness/${filename}`,
-      saveAs: false,
-    }, (downloadId) => {
-      if (chrome.runtime.lastError) {
-        console.error('[Popup] Download failed:', chrome.runtime.lastError);
-        // Fallback: trigger click on anchor
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      }
+    try {
+      chrome.downloads.download({
+        url,
+        filename: `qa-harness/${filename}`,
+        saveAs: false,
+      }, (downloadId) => {
+        if (chrome.runtime.lastError) {
+          console.warn('[Popup] Download API failed, using fallback:', chrome.runtime.lastError);
+          this.addStatusLog({ 
+            type: 'warning', 
+            message: `Download failed — trying alternative save method.`, 
+            sessionId 
+          });
+          // Fallback: trigger click on anchor
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+    } catch (error) {
+      // Sync error (e.g. downloads API unavailable)
+      console.warn('[Popup] Download API unavailable, using fallback:', error);
+      this.addStatusLog({ 
+        type: 'warning', 
+        message: `Download failed — trying alternative save method.`, 
+        sessionId 
+      });
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    });
+    }
   }
 
   /**
@@ -989,8 +1080,7 @@ class PopupController {
     } catch (error) {
       this.state.mode = 'idle';
       this.updateStatusBadge();
-      this.addStatusLog({ type: 'error', message: `Upload failed: ${error.message}`, sessionId });
-      console.error('[Popup] Upload failed:', error);
+      this.logFriendlyError(error, { failure: 'Upload failed', sessionId });
     }
   }
 
@@ -1013,7 +1103,10 @@ class PopupController {
         });
 
         if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          // Throw an error with HTTP status for classifyError to pick up
+          const err = new Error(`HTTP ${response.status}: ${response.statusText}`);
+          err.status = response.status;
+          throw err;
         }
 
         const job = await response.json();
@@ -1050,12 +1143,16 @@ class PopupController {
   async addPendingUpload(sessionId, payload) {
     if (!globalThis?.chrome?.storage?.local) return;
     
-    const result = await chrome.storage.local.get(STORAGE_KEYS.PENDING_UPLOADS);
-    const pending = result[STORAGE_KEYS.PENDING_UPLOADS] || [];
-    
-    if (!pending.find(p => p.sessionId === sessionId)) {
-      pending.push({ sessionId, payload, addedAt: Date.now(), attempts: 0 });
-      await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_UPLOADS]: pending });
+    try {
+      const result = await chrome.storage.local.get(STORAGE_KEYS.PENDING_UPLOADS);
+      const pending = result[STORAGE_KEYS.PENDING_UPLOADS] || [];
+      
+      if (!pending.find(p => p.sessionId === sessionId)) {
+        pending.push({ sessionId, payload, addedAt: Date.now(), attempts: 0 });
+        await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_UPLOADS]: pending });
+      }
+    } catch (error) {
+      this.logFriendlyError(error, { failure: 'Could not queue upload for retry' });
     }
     
     this.updateStatusBadge();
@@ -1068,9 +1165,13 @@ class PopupController {
   async removePendingUpload(sessionId) {
     if (!globalThis?.chrome?.storage?.local) return;
     
-    const result = await chrome.storage.local.get(STORAGE_KEYS.PENDING_UPLOADS);
-    const pending = (result[STORAGE_KEYS.PENDING_UPLOADS] || []).filter(p => p.sessionId !== sessionId);
-    await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_UPLOADS]: pending });
+    try {
+      const result = await chrome.storage.local.get(STORAGE_KEYS.PENDING_UPLOADS);
+      const pending = (result[STORAGE_KEYS.PENDING_UPLOADS] || []).filter(p => p.sessionId !== sessionId);
+      await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_UPLOADS]: pending });
+    } catch (error) {
+      console.warn('[Popup] Failed to remove pending upload:', error);
+    }
     this.updateStatusBadge();
   }
 
@@ -1080,21 +1181,25 @@ class PopupController {
   async retryPendingUploads() {
     if (!globalThis?.chrome?.storage?.local) return;
     
-    const result = await chrome.storage.local.get(STORAGE_KEYS.PENDING_UPLOADS);
-    const pending = result[STORAGE_KEYS.PENDING_UPLOADS] || [];
-    
-    if (pending.length === 0) return;
+    try {
+      const result = await chrome.storage.local.get(STORAGE_KEYS.PENDING_UPLOADS);
+      const pending = result[STORAGE_KEYS.PENDING_UPLOADS] || [];
+      
+      if (pending.length === 0) return;
 
-    this.addStatusLog({ type: 'info', message: `Retrying ${pending.length} pending upload(s)...` });
+      this.addStatusLog({ type: 'info', message: `Retrying ${pending.length} pending upload(s)...` });
 
-    for (const item of pending) {
-      try {
-        const endpoint = `${this.state.settings.uploadEndpoint}/session/upload`;
-        await this.uploadWithRetry(item.payload.session);
-      } catch (error) {
-        console.error('[Popup] Failed to retry upload:', item.sessionId, error);
-        item.attempts++;
+      for (const item of pending) {
+        try {
+          const endpoint = `${this.state.settings.uploadEndpoint}/session/upload`;
+          await this.uploadWithRetry(item.payload.session);
+        } catch (error) {
+          console.error('[Popup] Failed to retry upload:', item.sessionId, error);
+          item.attempts++;
+        }
       }
+    } catch (error) {
+      this.logFriendlyError(error, { failure: 'Could not retry pending uploads', dedupe: true });
     }
   }
 
@@ -1108,7 +1213,7 @@ class PopupController {
    */
   handleSettingsClick(e) {
     e.preventDefault();
-    this.showSettingsModal();
+    this.openSettingsModal();
   }
 
   /**
@@ -1117,50 +1222,149 @@ class PopupController {
    */
   handleHelpClick(e) {
     e.preventDefault();
-    chrome.tabs.create({ url: 'https://github.com/qa-harness/extension/wiki' });
+    try {
+      chrome.tabs.create({ url: 'https://github.com/qa-harness/extension/wiki' });
+    } catch (error) {
+      this.logFriendlyError(error, { failure: 'Could not open help page' });
+    }
   }
 
   /**
-   * Show settings modal (inline in status section)
+   * Open the settings modal dialog with focus trap and focus restore
    */
-  showSettingsModal() {
-    const { statusSection, statusList } = this.elements;
-    if (!statusSection || !statusList) return;
+  openSettingsModal() {
+    const modal = this.elements.settingsModal;
+    const dialog = modal?.querySelector('.settings-dialog');
+    if (!modal || !dialog) return;
 
-    statusSection.classList.remove('hidden');
-    
-    statusList.innerHTML = `
-      <div class="status-item">
-        <div class="status-content">
-          <div class="status-message">Worker Configuration</div>
-          <div class="status-details">
-            <label style="display:block; margin-bottom:8px;">
-              Worker URL:
-              <input type="url" id="workerUrlInput" value="${this.escapeHtml(this.state.settings.uploadEndpoint)}" 
-                     style="width:100%; margin-top:4px; padding:4px 8px; border:1px solid var(--color-border-light); border-radius:4px;">
-            </label>
-            <label style="display:flex; align-items:center; gap:8px; margin-top:8px;">
-              <input type="checkbox" id="autoUploadToggle" ${this.state.settings.autoUpload ? 'checked' : ''}>
-              Auto-upload completed sessions
-            </label>
-            <button class="btn btn-primary btn-small" id="saveSettingsBtn" style="margin-top:8px;">Save Settings</button>
-          </div>
-        </div>
-      </div>
-    `;
+    // Save current focus to restore on close
+    this._focusedBeforeModal = document.activeElement;
 
-    document.getElementById('saveSettingsBtn')?.addEventListener('click', () => this.saveSettings());
+    // Populate form with current settings
+    const urlInput = this.elements.workerUrlInput;
+    const autoUpload = this.elements.autoUploadToggle;
+    if (urlInput) urlInput.value = this.state.settings.uploadEndpoint || '';
+    if (autoUpload) autoUpload.checked = !!this.state.settings.autoUpload;
+    this.clearWorkerUrlError();
+
+    // Show modal
+    modal.classList.remove('hidden');
+    modal.setAttribute('aria-hidden', 'false');
+
+    // Focus trap setup
+    const focusableElements = dialog.querySelectorAll(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    );
+    const firstFocusable = focusableElements[0];
+    const lastFocusable = focusableElements[focusableElements.length - 1];
+
+    // Focus first focusable element (worker URL input)
+    setTimeout(() => firstFocusable?.focus(), 0);
+
+    // Trap focus within dialog
+    this._focusTrapHandler = (e) => {
+      if (e.key !== 'Tab') return;
+      if (e.shiftKey) {
+        if (document.activeElement === firstFocusable) {
+          e.preventDefault();
+          lastFocusable?.focus();
+        }
+      } else {
+        if (document.activeElement === lastFocusable) {
+          e.preventDefault();
+          firstFocusable?.focus();
+        }
+      }
+    };
+    dialog.addEventListener('keydown', this._focusTrapHandler);
+
+    // Escape key to close
+    this._modalEscapeHandler = (e) => {
+      if (e.key === 'Escape') {
+        this.closeSettingsModal();
+      }
+    };
+    dialog.addEventListener('keydown', this._modalEscapeHandler);
   }
 
   /**
-   * Save settings
+   * Close settings modal and restore focus
+   */
+  closeSettingsModal() {
+    const modal = this.elements.settingsModal;
+    const dialog = modal?.querySelector('.settings-dialog');
+    if (!modal) return;
+
+    // Remove focus trap handlers
+    if (dialog && this._focusTrapHandler) {
+      dialog.removeEventListener('keydown', this._focusTrapHandler);
+      this._focusTrapHandler = null;
+    }
+    if (dialog && this._modalEscapeHandler) {
+      dialog.removeEventListener('keydown', this._modalEscapeHandler);
+      this._modalEscapeHandler = null;
+    }
+
+    // Hide modal
+    modal.classList.add('hidden');
+    modal.setAttribute('aria-hidden', 'true');
+
+    // Restore focus
+    if (this._focusedBeforeModal && typeof this._focusedBeforeModal.focus === 'function') {
+      this._focusedBeforeModal.focus();
+    }
+    this._focusedBeforeModal = null;
+  }
+
+  /**
+   * Clear worker URL error display
+   */
+  clearWorkerUrlError() {
+    const errorEl = this.elements.workerUrlError;
+    if (errorEl) {
+      errorEl.classList.add('hidden');
+      errorEl.textContent = '';
+    }
+  }
+
+  /**
+   * Show worker URL error
+   * @param {string} message
+   */
+  showWorkerUrlError(message) {
+    const errorEl = this.elements.workerUrlError;
+    const input = this.elements.workerUrlInput;
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.classList.remove('hidden');
+    }
+    if (input) input.setAttribute('aria-invalid', 'true');
+  }
+
+  /**
+   * Save settings from modal form
    */
   async saveSettings() {
-    const workerUrl = document.getElementById('workerUrlInput')?.value?.trim();
-    const autoUpload = document.getElementById('autoUploadToggle')?.checked;
+    const workerUrl = this.elements.workerUrlInput?.value?.trim();
+    const autoUpload = this.elements.autoUploadToggle?.checked;
 
+    // Validate URL
     if (!workerUrl) {
-      this.addStatusLog({ type: 'error', message: 'Worker URL is required' });
+      this.showWorkerUrlError('Worker URL is required');
+      return;
+    }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(workerUrl);
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+        throw new Error('Invalid protocol');
+      }
+      // Warn if not https in production (but allow http for localhost)
+      if (parsedUrl.protocol !== 'https:' && !parsedUrl.hostname.includes('localhost') && !parsedUrl.hostname.includes('127.0.0.1')) {
+        // Soft warn: allow but show hint
+      }
+    } catch {
+      this.showWorkerUrlError('Enter a valid URL starting with https:// (e.g. https://your-worker.workers.dev/api)');
       return;
     }
 
@@ -1172,10 +1376,10 @@ class PopupController {
       
       this.addStatusLog({ type: 'success', message: 'Settings saved' });
       
-      // Hide settings
-      this.elements.statusSection?.classList.add('hidden');
+      // Close modal
+      this.closeSettingsModal();
     } catch (error) {
-      this.addStatusLog({ type: 'error', message: `Failed to save: ${error.message}` });
+      this.logFriendlyError(error, { failure: 'Failed to save settings' });
     }
   }
 
@@ -1187,8 +1391,13 @@ class PopupController {
    * Render status log
    */
   renderStatusLog() {
-    const { statusList } = this.elements;
+    const { statusList, statusSection } = this.elements;
     if (!statusList) return;
+
+    // Show the status section whenever there are entries
+    if (this.state.statusLog.length > 0 && statusSection) {
+      statusSection.classList.remove('hidden');
+    }
 
     if (this.state.statusLog.length === 0) {
       statusList.innerHTML = '<div class="status-item"><div class="status-content"><div class="status-details">No activity yet</div></div></div>';
@@ -1241,6 +1450,38 @@ class PopupController {
       default:
         return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';
     }
+  }
+
+  // ============================================================================
+  // ERROR HANDLING HELPERS
+  // ============================================================================
+
+  /**
+   * Log a friendly error to the status log with deduping for repeated errors
+   * @param {Error|any} error
+   * @param {object} [options]
+   * @param {string} [options.failure] - Short action description, e.g. "Upload failed"
+   * @param {string} [options.sessionId]
+   * @param {boolean} [options.dedupe] - Deduplicate identical errors within ERROR_LOG_DEDUPE_MS
+   */
+  logFriendlyError(error, options = {}) {
+    const { failure = '', sessionId, dedupe = false } = options;
+    const friendly = classifyError(error);
+    
+    const message = failure ? `${failure}: ${friendly.message} ${friendly.hint}` : `${friendly.title}: ${friendly.message} ${friendly.hint}`;
+    
+    // Dedupe identical consecutive errors (e.g. polling failures)
+    if (dedupe) {
+      const logKey = `${friendly.kind}|${friendly.message}`;
+      const now = Date.now();
+      const lastAt = this.state._recentErrorLog.get(logKey) || 0;
+      if (now - lastAt < ERROR_LOG_DEDUPE_MS) {
+        return; // skip
+      }
+      this.state._recentErrorLog.set(logKey, now);
+    }
+
+    this.addStatusLog({ type: 'error', message, sessionId, details: friendly.hint });
   }
 
   // ============================================================================
