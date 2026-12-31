@@ -11,16 +11,35 @@ import {
   createMockSession, 
   createMockSelectorBundle, 
   createMockAction 
-} from './seed.spec';
+} from './test-helpers';
 
 // ============================================================================
 // TEST SETUP
 // ============================================================================
 
+// Blobs captured from URL.createObjectURL so tests can inspect downloaded content
+let createdBlobs: Map<string, Blob>;
+let blobCounter = 0;
+
+// jsdom's Blob doesn't implement .text(); use FileReader to read blob content
+function readBlobAsText(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
 beforeEach(() => {
   resetChromeMocks();
   vi.clearAllMocks();
   setupChromeMock();
+
+  // Default storage responses so popup.js auto-init on import doesn't throw
+  global.chrome.storage.session.get.mockResolvedValue({});
+  global.chrome.storage.local.get.mockResolvedValue({});
+  global.chrome.storage.local.set.mockResolvedValue(undefined);
   
   // Mock chrome.downloads.download for downloadFile testing
   global.chrome.downloads.download.mockImplementation((options, callback) => {
@@ -29,8 +48,14 @@ beforeEach(() => {
     return Promise.resolve(downloadId);
   });
   
-  // Mock URL.createObjectURL/revokeObjectURL
-  global.URL.createObjectURL = vi.fn(() => 'blob:mock-url');
+  // Mock URL.createObjectURL/revokeObjectURL and record blobs for content assertions
+  createdBlobs = new Map();
+  blobCounter = 0;
+  global.URL.createObjectURL = vi.fn((blob: Blob) => {
+    const url = `blob:mock-url-${++blobCounter}`;
+    createdBlobs.set(url, blob);
+    return url;
+  });
   global.URL.revokeObjectURL = vi.fn();
 });
 
@@ -454,7 +479,8 @@ describe('E2E Integration - Extension Export Pipeline', () => {
       expect(global.chrome.downloads.download).toHaveBeenCalled();
       const downloadCall = global.chrome.downloads.download.mock.calls[0][0];
       expect(downloadCall.filename).toContain('qa-harness/E2E-Login-Flow.feature');
-      expect(downloadCall.url).toBe('blob:mock-url');
+      expect(downloadCall.url).toMatch(/^blob:mock-url-\d+$/);
+      expect(createdBlobs.has(downloadCall.url)).toBe(true);
     });
 
     it('exports Playwright via exportSession() and triggers download', async () => {
@@ -482,24 +508,30 @@ describe('E2E Integration - Extension Export Pipeline', () => {
     });
 
     it('handles download failure fallback (anchor click)', async () => {
-      const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-      
-      // Make download fail with runtime.lastError set
-      global.chrome.downloads.download.mockImplementationOnce((options, callback) => {
-        global.chrome.runtime.lastError = { message: 'Download failed' };
-        if (callback) setTimeout(() => callback(undefined), 0);
-        return Promise.resolve(undefined);
-      });
+      const anchorClickSpy = vi.spyOn(HTMLElement.prototype, 'click').mockImplementation(() => {});
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      await controller.exportSession(mockSession.id, 'gherkin');
-      // Wait for the async download callback to fire the fallback
-      await new Promise(resolve => setTimeout(resolve, 10));
-      
-      // Download still attempted, and anchor fallback click was triggered
-      expect(global.chrome.downloads.download).toHaveBeenCalled();
-      expect(anchorClickSpy).toHaveBeenCalled();
-      
-      anchorClickSpy.mockRestore();
+      try {
+        // Make download fail with runtime.lastError set
+        global.chrome.downloads.download.mockImplementationOnce((options, callback) => {
+          global.chrome.runtime.lastError = { message: 'Download failed' };
+          if (callback) setTimeout(() => callback(undefined), 0);
+          return Promise.resolve(undefined);
+        });
+
+        await controller.exportSession(mockSession.id, 'gherkin');
+        // Wait for the async download callback to fire the fallback
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        // Download still attempted, and anchor fallback click was triggered
+        expect(global.chrome.downloads.download).toHaveBeenCalled();
+        expect(anchorClickSpy).toHaveBeenCalled();
+      } finally {
+        // Clean up intentionally-injected lastError so it cannot leak
+        global.chrome.runtime.lastError = null;
+        anchorClickSpy.mockRestore();
+        consoleWarnSpy.mockRestore();
+      }
     });
   });
 
@@ -557,7 +589,7 @@ describe('E2E Integration - Extension Export Pipeline', () => {
     });
 
     it('exportAsZip() manifest contains session metadata and warnings', async () => {
-      // Create session with warning
+      // Create session with low-quality selector to produce warnings
       const warningSession = createRealisticTestSession({
         actions: [
           createMockAction({
@@ -575,14 +607,29 @@ describe('E2E Integration - Extension Export Pipeline', () => {
 
       await controller.exportAsZip(warningSession);
       
-      // Find manifest download
+      // Find manifest download call
       const manifestCall = global.chrome.downloads.download.mock.calls.find(
         call => call[0].filename.includes('-manifest.json')
       );
       expect(manifestCall).toBeDefined();
       
-      // Verify manifest content structure by checking blob URL was created
-      expect(global.URL.createObjectURL).toHaveBeenCalled();
+      // Read the blob content via our tracked blobs map
+      const manifestUrl = manifestCall![0].url;
+      const manifestBlob = createdBlobs.get(manifestUrl);
+      expect(manifestBlob).toBeDefined();
+      
+      const manifestText = await readBlobAsText(manifestBlob!);
+      const manifest = JSON.parse(manifestText);
+      
+      // Assert manifest structure and content
+      expect(manifest.sessionId).toBe(warningSession.id);
+      expect(manifest.sessionName).toBe(warningSession.name);
+      expect(Date.parse(manifest.exportedAt)).not.toBeNaN(); // valid ISO date
+      expect(manifest.formats).toEqual(['gherkin', 'playwright', 'cypress', 'jira']);
+      expect(manifest.warnings).toBeInstanceOf(Array);
+      expect(manifest.warnings.length).toBe(3); // one warning from each of gherkin, playwright, cypress
+      expect(manifest.warnings.every(w => w.includes('Low quality selector'))).toBe(true);
+      expect(manifest.warnings.every(w => w.includes('div > button'))).toBe(true);
     });
   });
 
@@ -748,18 +795,26 @@ describe('E2E Integration - Extension Export Pipeline', () => {
     });
 
     it('handles session with only navigate actions', async () => {
+      const nav1 = createMockAction({ type: 'navigate', value: 'https://example.com/page1' });
+      nav1.metadata.url = 'https://example.com/page1';
+      const nav2 = createMockAction({ type: 'navigate', value: 'https://example.com/page2' });
+      nav2.metadata.url = 'https://example.com/page2';
       const navSession = createMockSession({
-        actions: [
-          createMockAction({ type: 'navigate', value: 'https://example.com/page1' }),
-          createMockAction({ type: 'navigate', value: 'https://example.com/page2' }),
-        ],
+        actions: [nav1, nav2],
       });
 
       const { generateGherkin } = await import('../src/generators/gherkin.js');
       const result = generateGherkin(navSession);
 
-      // Should create separate scenarios for each navigation
-      expect(result.code.split('Scenario:').length).toBeGreaterThan(1);
+      // Should create exactly 2 scenarios for the 2 navigations
+      const scenarioHeaders = result.code.match(/^\s*Scenario: .+$/gm) || [];
+      expect(scenarioHeaders).toHaveLength(2);
+      expect(result.code).toContain('Scenario: Scenario 1');
+      expect(result.code).toContain('Scenario: Scenario 2');
+
+      // Verify both navigation URLs are present in Given steps
+      expect(result.code).toContain('Given I am on "https://example.com/page1"');
+      expect(result.code).toContain('Given I am on "https://example.com/page2"');
     });
 
     it('replaces whitespace in generator file paths', async () => {
@@ -820,6 +875,11 @@ describe('E2E Integration - Extension Export Pipeline', () => {
       expect(basename).not.toContain('"');
       expect(basename).not.toContain('?');
       expect(basename).toMatch(/\.feature$/);
+      // Invalid filename characters are replaced with '-' (per popup.sanitizeFilename)
+      expect(basename).toBe('Test-Session-With-Special-Chars.feature');
+      expect(basename).toContain('-');
+      expect(basename).not.toMatch(/--/);
+      expect(basename).not.toMatch(/^-|-$/);
     });
   });
 });

@@ -10,7 +10,7 @@ import {
   createMockSession, 
   createMockSelectorBundle, 
   createMockAction 
-} from './seed.spec';
+} from './test-helpers';
 
 // ============================================================================
 // TEST SETUP
