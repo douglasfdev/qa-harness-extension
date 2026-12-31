@@ -137,6 +137,12 @@
     --color-focus-ring: #8ab4f8;
 
     --color-text-inverse: #ffffff; /* keep buttons white-text in dark mode too */
+
+    /* Text tokens for status chips/labels — WCAG AA on dark-mode light backgrounds */
+    --color-primary-text: #93c5fd;    /* blue-300 on #2a3d5e */
+    --color-danger-text: #fca5a5;     /* red-300 on #4a2524 */
+    --color-success-text: #86efac;    /* green-300 on #253b2e */
+    --color-warning-text: #fde047;    /* yellow-300 on #3d361a */
   }
 }
 

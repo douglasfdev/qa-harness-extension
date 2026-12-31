@@ -14,7 +14,7 @@ import { generateGherkin, generateSelectorComment as gherkinSelectorComment } fr
 import { generatePlaywright, generateSelectorComment as playwrightSelectorComment } from '../generators/playwright.js';
 import { generateCypress, generateSelectorComment as cypressSelectorComment } from '../generators/cypress.js';
 import { generateJiraReport, generateJiraPayload } from '../generators/jira-report.js';
-import { classifyError, formatFriendlyError, isErrorRetryable, ERROR_KINDS } from './error-messages.js';
+import { classifyError } from './error-messages.js';
 
 // ============================================================================
 // CONSTANTS & CONFIGURATION
@@ -1090,7 +1090,8 @@ class PopupController {
    * @returns {Promise<Object>}
    */
   async uploadWithRetry(session) {
-    const endpoint = `${this.state.settings.uploadEndpoint}/session/upload`;
+    const base = this.state.settings.uploadEndpoint.replace(/\/api\/?$/, '');
+    const endpoint = `${base}/upload/session`;
     const payload = { session, timestamp: Date.now() };
     let lastError;
 
@@ -1191,10 +1192,9 @@ class PopupController {
 
       for (const item of pending) {
         try {
-          const endpoint = `${this.state.settings.uploadEndpoint}/session/upload`;
           await this.uploadWithRetry(item.payload.session);
         } catch (error) {
-          console.error('[Popup] Failed to retry upload:', item.sessionId, error);
+          this.logFriendlyError(error, { failure: 'Retry failed', sessionId: item.sessionId, dedupe: true });
           item.attempts++;
         }
       }
@@ -1321,10 +1321,12 @@ class PopupController {
    */
   clearWorkerUrlError() {
     const errorEl = this.elements.workerUrlError;
+    const input = this.elements.workerUrlInput;
     if (errorEl) {
       errorEl.classList.add('hidden');
       errorEl.textContent = '';
     }
+    if (input) input.removeAttribute('aria-invalid');
   }
 
   /**
@@ -1468,7 +1470,7 @@ class PopupController {
     const { failure = '', sessionId, dedupe = false } = options;
     const friendly = classifyError(error);
     
-    const message = failure ? `${failure}: ${friendly.message} ${friendly.hint}` : `${friendly.title}: ${friendly.message} ${friendly.hint}`;
+    const message = failure ? `${failure}: ${friendly.message}` : `${friendly.title}: ${friendly.message}`;
     
     // Dedupe identical consecutive errors (e.g. polling failures)
     if (dedupe) {

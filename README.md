@@ -335,7 +335,7 @@ Test suites cover the popup controller, friendly error mapping (`tests/error-mes
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `build-extension.yml` | Push/PR to main/develop (paths: manifest, src, shared, icons) + manual | Validate manifest, package the extension ZIP artifact, and run worker typecheck/lint/tests |
-| `deploy-worker.yml` | Push/PR/develop + manual | Worker typecheck, lint, tests, wrangler.toml validation, deploy to Cloudflare Workers (dry-run on PRs) |
+| `deploy-worker.yml` | Push/PR to main + manual | Worker typecheck, lint, tests, wrangler.toml validation, deploy to Cloudflare Workers (dry-run on PRs) |
 
 ### Required Secrets (GitHub)
 
