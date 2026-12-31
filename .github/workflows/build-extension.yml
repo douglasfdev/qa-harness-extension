@@ -1,0 +1,186 @@
+name: Build Extension
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'manifest.json'
+      - 'src/**'
+      - 'shared/**'
+      - 'icons/**'
+      - '.github/workflows/build-extension.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'manifest.json'
+      - 'src/**'
+      - 'shared/**'
+      - 'icons/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Extension ZIP
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: workers/package.json
+
+      - name: Validate manifest.json
+        run: |
+          echo "Validating manifest.json..."
+          node -e "
+            const fs = require('fs');
+            const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+            
+            // Required fields
+            const required = ['name', 'version', 'manifest_version', 'permissions', 'host_permissions', 'background', 'content_scripts', 'action'];
+            for (const field of required) {
+              if (!manifest[field]) {
+                console.error('Missing required field:', field);
+                process.exit(1);
+              }
+            }
+            
+            // Manifest V3
+            if (manifest.manifest_version !== 3) {
+              console.error('manifest_version must be 3');
+              process.exit(1);
+            }
+            
+            // Service worker config
+            if (!manifest.background?.service_worker || manifest.background.type !== 'module') {
+              console.error('background.service_worker must be set with type: module');
+              process.exit(1);
+            }
+            
+            // Content script config
+            const cs = manifest.content_scripts?.[0];
+            if (!cs?.matches?.includes('<all_urls>') || cs.run_at !== 'document_start' || cs.all_frames !== true) {
+              console.error('content_scripts must match <all_urls>, run_at document_start, all_frames true');
+              process.exit(1);
+            }
+            
+            // CSP
+            const csp = manifest.content_security_policy?.extension_pages;
+            if (!csp?.includes(\"script-src 'self'\") || !csp?.includes('wasm-unsafe-eval')) {
+              console.error('CSP must include script-src self and wasm-unsafe-eval');
+              process.exit(1);
+            }
+            
+            console.log('Manifest validation passed!');
+          "
+
+      - name: Create extension package
+        id: package
+        run: |
+          echo "Creating extension ZIP..."
+          
+          # Create temp directory for extension files
+          mkdir -p dist/extension
+          
+          # Copy manifest
+          cp manifest.json dist/extension/
+          
+          # Copy icons
+          cp -r icons dist/extension/
+          
+          # Copy src directory (background, content, popup, generators)
+          cp -r src dist/extension/
+          
+          # Copy shared types (for reference, not bundled in extension)
+          cp -r shared dist/extension/
+          
+          # Create ZIP
+          cd dist
+          zip -r qa-harness-extension.zip extension/
+          
+          # Get version from manifest for artifact naming
+          VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('../manifest.json')).version)")
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          
+          # Show contents
+          unzip -l qa-harness-extension.zip
+
+      - name: Upload extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-harness-extension-${{ steps.package.outputs.version }}
+          path: dist/qa-harness-extension.zip
+          retention-days: 30
+
+      - name: Validate extension structure
+        run: |
+          echo "Validating extension structure..."
+          unzip -l dist/qa-harness-extension.zip | grep -E "(manifest.json|background.js|content.js|popup.html|popup.css|popup.js|gherkin.js|playwright.js|cypress.js|jira-report.js)"
+          
+          # Verify no build artifacts (node_modules, dist, etc.)
+          if unzip -l dist/qa-harness-extension.zip | grep -q "node_modules"; then
+            echo "ERROR: node_modules found in extension package"
+            exit 1
+          fi
+          
+          echo "Extension structure validation passed!"
+
+  test:
+    name: Run Extension Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: workers/package.json
+
+      - name: Install dependencies
+        run: |
+          cd workers
+          npm ci
+
+      - name: Run type checking
+        run: |
+          cd workers
+          npm run typecheck
+
+      - name: Run linting
+        run: |
+          cd workers
+          npm run lint
+
+      - name: Run unit tests
+        run: |
+          cd workers
+          npm run test
+
+  # Optional: Test extension in headless Chrome (requires additional setup)
+  # test-extension:
+  #   name: Test Extension in Chrome
+  #   runs-on: ubuntu-latest
+  #   needs: build
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - name: Download extension artifact
+  #       uses: actions/download-artifact@v4
+  #       with:
+  #         name: qa-harness-extension-${{ needs.build.outputs.version }}
+  #     - name: Test with Puppeteer
+  #       run: |
+  #         # Would use puppeteer to load extension and run basic tests
+  #         echo "Extension testing not yet implemented"

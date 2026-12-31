@@ -1,0 +1,173 @@
+name: Deploy Worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'workers/**'
+      - '.github/workflows/deploy-worker.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'workers/**'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - staging
+
+jobs:
+  deploy:
+    name: Deploy to Cloudflare Workers
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # For OIDC token to authenticate with Cloudflare
+    environment: ${{ github.event.inputs.environment || 'production' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: workers/package.json
+
+      - name: Install dependencies
+        run: |
+          cd workers
+          npm ci
+
+      - name: Run type checking
+        run: |
+          cd workers
+          npm run typecheck
+
+      - name: Run linting
+        run: |
+          cd workers
+          npm run lint
+
+      - name: Run unit tests
+        run: |
+          cd workers
+          npm run test
+
+      - name: Validate wrangler.toml
+        run: |
+          echo "Validating wrangler.toml..."
+          cd workers
+          
+          # Check required fields
+          node -e "
+            const fs = require('fs');
+            const toml = fs.readFileSync('wrangler.toml', 'utf8');
+            
+            const required = [
+              'name = \"qa-harness-orchestrator\"',
+              'main = \"src/index.ts\"',
+              'compatibility_date',
+              'compatibility_flags',
+              '[[r2_buckets]]',
+              'binding = \"ARTIFACTS\"',
+              'bucket_name = \"qa-harness-artifacts\"',
+              '[[kv_namespaces]]',
+              'binding = \"SESSIONS\"',
+              '[[queues]]',
+              'binding = \"JOBS\"',
+              'queue_name = \"qa-harness-jobs\"',
+              '[observability]',
+              'enabled = true'
+            ];
+            
+            for (const req of required) {
+              if (!toml.includes(req)) {
+                console.error('Missing required config:', req);
+                process.exit(1);
+              }
+            }
+            
+            console.log('wrangler.toml validation passed!');
+          "
+
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers
+          environment: ${{ github.event.inputs.environment || 'production' }}
+          # For PRs, do a dry-run to validate
+          command: ${{ github.event_name == 'pull_request' && 'deploy --dry-run' || 'deploy' }}
+
+      - name: Verify deployment
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "Deployment completed successfully!"
+          echo "Worker URL: https://qa-harness-orchestrator.${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.workers.dev"
+          
+          # Optional: Run smoke test against deployed worker
+          # curl -f "https://qa-harness-orchestrator.${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.workers.dev/health" || exit 1
+
+  # Separate job for staging deployments on develop branch
+  deploy-staging:
+    name: Deploy to Staging
+    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    environment: staging
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: workers/package.json
+
+      - name: Install dependencies
+        run: |
+          cd workers
+          npm ci
+
+      - name: Run type checking
+        run: |
+          cd workers
+          npm run typecheck
+
+      - name: Run linting
+        run: |
+          cd workers
+          npm run lint
+
+      - name: Run unit tests
+        run: |
+          cd workers
+          npm run test
+
+      - name: Deploy to Cloudflare Workers (Staging)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers
+          environment: staging
+          command: deploy
+
+      - name: Notify staging deployment
+        run: |
+          echo "Staging deployment completed!"
+          echo "Staging Worker URL: https://qa-harness-orchestrator-staging.${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.workers.dev"

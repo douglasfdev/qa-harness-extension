@@ -1,0 +1,13 @@
+{
+  "name": "QA Harness Recorder",
+  "version": "1.0.0",
+  "manifest_version": 3,
+  "description": "Test Harness & QA Recorder - Multi-agent QA ecosystem",
+  "permissions": ["activeTab", "scripting", "tabs", "storage", "downloads", "clipboardWrite"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "src/background.js", "type": "module" },
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["src/content.js"], "run_at": "document_start", "all_frames": true }],
+  "action": { "default_popup": "src/popup/popup.html", "default_title": "QA Harness Recorder" },
+  "web_accessible_resources": [{ "resources": ["src/popup/popup.css"], "matches": ["<all_urls>"] }],
+  "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" }
+}
