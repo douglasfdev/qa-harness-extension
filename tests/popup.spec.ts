@@ -134,6 +134,47 @@ describe('Popup UI - Export Generators Integration', () => {
   });
 });
 
+describe('Popup UI - exportSession() JIRA Fix Verification', () => {
+  it('should have JIRA returns markdown and no files array', async () => {
+    const { generateJiraReport } = await import('../src/generators/jira-report.js');
+    
+    const testSession = createMockSession({ 
+      id: 'test-jira',
+      actions: [createMockAction()],
+    });
+
+    const result = generateJiraReport({
+      session: testSession,
+      failure: { scenarioId: 's1', stepId: 'st1', actualResult: 'Failed', error: 'Error' }
+    });
+
+    // JIRA result has markdown property
+    expect(result.markdown).toBeDefined();
+    expect(typeof result.markdown).toBe('string');
+    expect(result.markdown).toContain('Bug Report');
+
+    // JIRA result does NOT have files array
+    expect(result.files).toBeUndefined();
+  });
+
+  it('should have other generators return files array', async () => {
+    const { generateGherkin } = await import('../src/generators/gherkin.js');
+    
+    const testSession = createMockSession({ 
+      id: 'test-gherkin',
+      actions: [createMockAction()],
+    });
+
+    const result = generateGherkin(testSession);
+
+    // Gherkin result has files array
+    expect(result.files).toBeDefined();
+    expect(Array.isArray(result.files)).toBe(true);
+    expect(result.files[0]).toBeDefined();
+    expect(result.files[0].content).toBeDefined();
+  });
+});
+
 describe('Popup UI - State Class', () => {
   it('should create PopupState with default values', async () => {
     const { PopupState } = await import('../src/popup/popup.js');

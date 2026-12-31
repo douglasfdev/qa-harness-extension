@@ -806,7 +806,9 @@ class PopupController {
           throw new Error(`Unknown export format: ${format}`);
       }
 
-      this.downloadFile(result.files[0].content, filename, mimeType);
+      // Handle JIRA format which returns markdown directly, not files array
+      const fileContent = format === EXPORT_FORMATS.JIRA ? result.markdown : result.files[0].content;
+      this.downloadFile(fileContent, filename, mimeType);
       
       // Update session with export reference
       session.exports = session.exports || {};
@@ -814,7 +816,7 @@ class PopupController {
         key: `exports/${session.id}/${filename}`,
         bucket: 'qa-harness-artifacts',
         contentType: mimeType,
-        size: new Blob([result.files[0].content]).size,
+        size: new Blob([fileContent]).size,
         uploadedAt: Date.now(),
       };
       session.status = SESSION_STATUSES.EXPORTED;
